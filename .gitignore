@@ -3,6 +3,8 @@ dist/
 release/
 release-dir/
 build-out/
+bug_reports/
+Screenshoot/test/
 debug_capture.png
 .DS_Store
 .env

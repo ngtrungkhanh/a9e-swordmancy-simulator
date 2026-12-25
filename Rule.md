@@ -57,23 +57,7 @@
 
 ---
 
-## 4. Danh sách các Bộ bài (Dataplate Decks)
-
-Bộ bài Dataplate thay đổi mỗi **3 ngày máy chủ** một lần. Có tổng cộng **7 bộ bài mẫu** xoay tua trong game:
-
-| Bộ Bài | Thẻ 1 BP | Thẻ 2 BP | Thẻ 3 BP | Thẻ 4 BP | Thẻ 5 BP | Tổng số lá |
-|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Deck 1** | 5 | 5 | 5 | 8 | 5 | 28 |
-| **Deck 2** | 4 | 5 | 6 | 6 | 6 | 27 |
-| **Deck 3** | 7 | 3 | 7 | 3 | 6 | 26 |
-| **Deck 4** | 3 | 7 | 7 | 7 | 5 | 29 |
-| **Deck 5** | 6 | 6 | 9 | 4 | 3 | 28 |
-| **Deck 6** | 4 | 5 | 4 | 8 | 6 | 27 |
-| **Deck 7** | 8 | 5 | 2 | 5 | 7 | 27 |
-
----
-
-## 5. Huy chương vinh quang (Path of Glory Medals)
+## 4. Huy chương vinh quang (Path of Glory Medals)
 
 Có hai huy chương chính liên quan đến chế độ chơi này:
 1.  **Huy chương thường "Zenith of the Trials"**: Hoàn thành 1 lượt đấu với tổng điểm đạt đúng **10 Battle Points** (không quá tải).

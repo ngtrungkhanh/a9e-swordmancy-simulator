@@ -81,10 +81,10 @@ const CONFIG = {
 
             // Tọa độ vùng chứa chữ số lượt nhân đôi còn lại (Doubles remaining)
             doublesRegion: {
-                xStart: 1468,
-                yStart: 114,
-                xEnd: 1493,
-                yEnd: 134
+                xStart: 1288,
+                yStart: 1265,
+                xEnd: 1307,
+                yEnd: 1288
             },
 
             // Tọa độ các vùng watch regions phục vụ Live Detection

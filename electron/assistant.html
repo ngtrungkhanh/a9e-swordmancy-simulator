@@ -59,6 +59,11 @@
                     BẬT CHẾ ĐỘ OVERLAY (F5)
                 </button>
 
+                <button class="btn btn-secondary-tech" id="btn-bug-report" style="width: 100%; margin-top: 0.75rem; justify-content: center; font-size: 0.85rem; padding: 0.65rem 0; background: rgba(239, 68, 68, 0.12); color: #f87171; border-color: rgba(239, 68, 68, 0.25);">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="margin-right: 6px;"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                    BÁO LỖI & CHỤP ẢNH MÀN HÌNH
+                </button>
+
                 <!-- Hidden inputs to prevent JS breakage -->
                 <div style="display: none !important;">
                     <input type="checkbox" id="chk-auto-scan">
@@ -81,48 +86,7 @@
                     </select>
                 </div>
 
-                <div class="form-group">
-                    <label for="deck-preset">Bộ Bài Xuất Phát</label>
-                    <select id="deck-preset">
-                        <option value="1">Bộ bài 1 (Tổng 29 lá)</option>
-                        <option value="2">Bộ bài 2 (Tổng 28 lá)</option>
-                        <option value="3">Bộ bài 3 (Tổng 27 lá)</option>
-                        <option value="4" selected>Bộ bài 4 (Tổng 29 lá)</option>
-                        <option value="5">Bộ bài 5 (Tổng 28 lá)</option>
-                        <option value="6">Bộ bài 6 (Tổng 28 lá)</option>
-                        <option value="7">Bộ bài 7 (Tổng 28 lá)</option>
-                        <option value="custom">-- Tự cấu hình --</option>
-                    </select>
-                </div>
 
-                <div class="form-group" id="custom-deck-config" style="display: none; border: 1px dashed rgba(255, 255, 255, 0.1); padding: 0.5rem; border-radius: 4px;">
-                    <label style="font-size: 0.75rem; margin-bottom: 0.25rem; display: block;">Số lượng thẻ xuất phát</label>
-                    <div style="display: flex; gap: 0.25rem;">
-                        <div style="flex: 1; text-align: center;">
-                            <span style="font-size: 0.7rem; color: var(--text-muted); display: block;">1 BP</span>
-                            <input type="number" id="custom-deck-1" value="3" min="0" max="15" style="width: 100%; text-align: center; background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.1); color: #fff; border-radius: 4px; font-size: 0.8rem; padding: 2px;">
-                        </div>
-                        <div style="flex: 1; text-align: center;">
-                            <span style="font-size: 0.7rem; color: var(--text-muted); display: block;">2 BP</span>
-                            <input type="number" id="custom-deck-2" value="7" min="0" max="15" style="width: 100%; text-align: center; background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.1); color: #fff; border-radius: 4px; font-size: 0.8rem; padding: 2px;">
-                        </div>
-                        <div style="flex: 1; text-align: center;">
-                            <span style="font-size: 0.7rem; color: var(--text-muted); display: block;">3 BP</span>
-                            <input type="number" id="custom-deck-3" value="7" min="0" max="15" style="width: 100%; text-align: center; background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.1); color: #fff; border-radius: 4px; font-size: 0.8rem; padding: 2px;">
-                        </div>
-                        <div style="flex: 1; text-align: center;">
-                            <span style="font-size: 0.7rem; color: var(--text-muted); display: block;">4 BP</span>
-                            <input type="number" id="custom-deck-4" value="7" min="0" max="15" style="width: 100%; text-align: center; background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.1); color: #fff; border-radius: 4px; font-size: 0.8rem; padding: 2px;">
-                        </div>
-                        <div style="flex: 1; text-align: center;">
-                            <span style="font-size: 0.7rem; color: var(--text-muted); display: block;">5 BP</span>
-                            <input type="number" id="custom-deck-5" value="5" min="0" max="15" style="width: 100%; text-align: center; background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.1); color: #fff; border-radius: 4px; font-size: 0.8rem; padding: 2px;">
-                        </div>
-                    </div>
-                    <button class="btn btn-secondary-tech" id="btn-set-starting" style="width: 100%; margin-top: 0.5rem; justify-content: center; font-size: 0.75rem; padding: 4px;">
-                        Lấy bộ bài từ ảnh quét
-                    </button>
-                </div>
 
                 <!-- Free Trial Checkbox -->
                 <div class="form-group checkbox-group" style="margin-top: 1rem; margin-bottom: 0.5rem;">
@@ -133,14 +97,21 @@
                     </label>
                 </div>
 
+                <!-- Test Mode Checkbox -->
+                <div class="form-group checkbox-group" style="margin-top: 0.5rem; margin-bottom: 0.5rem;">
+                    <label class="checkbox-container">
+                        <input type="checkbox" id="chk-test-mode">
+                        <span class="checkmark"></span>
+                        <strong style="color: var(--color-blue);">Chế độ Test (Tự động lưu ảnh)</strong>
+                    </label>
+                </div>
+
                 <!-- Daily Counters Steppers Panel -->
                 <div class="steppers-container" id="sidebar-steppers">
                     <div class="stepper-row">
                         <span class="stepper-lbl">Lượt đấu thưởng còn:</span>
                         <div class="number-stepper mini-stepper">
-                            <button class="stepper-btn" id="btn-attempts-minus">-</button>
-                            <input type="number" id="state-attempts" value="3" min="0" max="3" readonly>
-                            <button class="stepper-btn" id="btn-attempts-plus">+</button>
+                            <input type="number" id="state-attempts" value="3" min="0" max="3" readonly style="width: 100%; border: none; text-align: center;">
                         </div>
                     </div>
                     <div class="stepper-row">
@@ -154,9 +125,7 @@
                     <div class="stepper-row">
                         <span class="stepper-lbl">Lượt nhân đôi còn:</span>
                         <div class="number-stepper mini-stepper">
-                            <button class="stepper-btn" id="btn-doubles-minus">-</button>
-                            <input type="number" id="state-doubles" value="2" min="0" max="2" readonly>
-                            <button class="stepper-btn" id="btn-doubles-plus">+</button>
+                            <input type="number" id="state-doubles" value="2" min="0" max="2" readonly style="width: 100%; border: none; text-align: center;">
                         </div>
                     </div>
                 </div>
@@ -260,6 +229,9 @@
             </div>
             <!-- HUD Window Controls placed inside header bar to prevent overlaps -->
             <div class="hud-window-controls" style="position: static; gap: 4px; display: flex; align-items: center;">
+                <button class="hud-win-btn" id="hud-btn-test-capture" title="Chụp ảnh kiểm thử (Screenshoot)" style="width: 20px; height: 20px; padding: 0; margin-right: 4px;">
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                </button>
                 <button class="hud-win-btn" id="hud-btn-normal" title="Mở rộng cửa sổ lớn" style="width: 20px; height: 20px; padding: 0;">
                     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
                 </button>
@@ -291,10 +263,8 @@
                 <div class="hud-steppers" id="hud-steppers-container">
                     <div class="hud-stepper-row">
                         <span class="hud-step-lbl">Lượt:</span>
-                        <div class="hud-step-controls">
-                            <button class="hud-step-btn" id="hud-btn-attempts-minus">-</button>
+                        <div class="hud-step-controls" style="justify-content: center;">
                             <span class="hud-step-val" id="hud-attempts-val">3</span>
-                            <button class="hud-step-btn" id="hud-btn-attempts-plus">+</button>
                         </div>
                     </div>
                     <div class="hud-stepper-row">
@@ -307,10 +277,8 @@
                     </div>
                     <div class="hud-stepper-row">
                         <span class="hud-step-lbl">x2:</span>
-                        <div class="hud-step-controls">
-                            <button class="hud-step-btn" id="hud-btn-doubles-minus">-</button>
+                        <div class="hud-step-controls" style="justify-content: center;">
                             <span class="hud-step-val" id="hud-doubles-val">2</span>
-                            <button class="hud-step-btn" id="hud-btn-doubles-plus">+</button>
                         </div>
                     </div>
                 </div>

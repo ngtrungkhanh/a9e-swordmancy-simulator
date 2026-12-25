@@ -13,7 +13,7 @@ Hiện tại ứng dụng đã được phát triển thêm phiên bản **Deskt
 1. **Desktop Live Assistant (Electron App)**: 
    - Hoạt động độc lập dưới dạng cửa sổ trợ lý song song với game, hỗ trợ cả giao diện lớn (Normal) và giao diện HUD thu nhỏ (Overlay).
    - **Tự động co dãn giao diện (UI Auto-Scaling)**: Tự động điều chỉnh kích thước cửa sổ Electron và áp dụng CSS Zoom (ví dụ: `zoom: 0.75` cho màn hình Full HD `1920x1080`) để giao diện hiển thị sắc nét, khít hoàn hảo với mọi độ phân giải.
-   - **Phím tắt F4 & F5**: Bấm F4 để tự động quét game (hoặc bật/tắt Auto-Scan), F5 để ép quét nhanh.
+   - **Phím tắt F4 & F5**: Bấm F4 để bật/tắt chế độ tự động nhận diện thay đổi (Live Detect), F5 để quét cưỡng bức nhanh (Force Scan).
    - **Nhận diện OCR khớp mẫu (OCR Template Matching)**: Đọc trực tiếp các chữ số trên mặt lá bài đang có trên tay bằng giải pháp khớp mẫu ảnh nhị phân `32x48` (sử dụng toán tử bitwise IoU cực nhanh trên CPU). Hỗ trợ cơ chế ngưỡng động thích ứng (Adaptive Threshold) đề phòng sự thay đổi độ sáng trong game.
    - **Tự động co dãn tọa độ quét (Resolution Auto-Scaling)**: Tự động nhân tỷ lệ co dãn các vùng quét tọa độ (attempts, doubles, cards, deck counts...) dựa trên tỷ lệ màn hình thực tế so với cấu hình gốc 2K (chỉ cần là tỷ lệ 16:9).
    - **Tự động hiệu chỉnh & Xác thực chéo (Cross-check & Auto-correction)**: Sử dụng điểm số hiển thị trên game (`gameScore`) làm checksum để kiểm tra tay bài nhận diện được. Nếu phát hiện lệch, tự động hiệu chỉnh chính xác tay bài dựa trên hiệu số của Deck gốc, loại bỏ hoàn toàn các lá bài "ma" (phantom scans).
@@ -66,4 +66,11 @@ Mặc định ứng dụng được cấu hình tối ưu cho độ phân giải
 Khi chạy game ở các độ phân giải 16:9 khác như Full HD `1920x1080` hoặc 4K `3840x2160`, ứng dụng sẽ **tự động co dãn tỷ lệ tọa độ** tương ứng thông qua hàm `getActiveConfig(width, height)`.
 
 Bạn không cần cấu hình thủ công tọa độ cho từng màn hình nữa trừ khi tỷ lệ màn hình game của bạn khác 16:9. Trong trường hợp đó, bạn có thể bổ sung độ phân giải mới vào cấu hình `resolutions` của `config.js`.
+
+---
+
+## Hướng dẫn dành cho Nhà phát triển (Developer Guide)
+
+Để biết thêm chi tiết về cấu trúc mã nguồn, thuật toán tối ưu hóa (DP Solver, Monte Carlo), cơ chế Live Detect (nhận diện thay đổi vùng bẩn, luồng capture MediaStream), bộ lọc nhiễu chữ số thích ứng, và hướng dẫn chạy các bộ công cụ kiểm thử OCR tự động, vui lòng xem tài liệu [agent.md](file:///d:/A9E%20App/agent.md).
+
 

@@ -745,6 +745,7 @@ function updateUI() {
     const a = parseInt(stateAttempts.value);
     const f = parseInt(stateFreeAbandons.value);
     const d = parseInt(stateDoubles.value);
+    const solveAttempts = currentHand.length > 0 ? Math.min(3, a + 1) : a;
     
     const { score, overflows } = solver.getHandScore(currentHand);
 
@@ -763,11 +764,11 @@ function updateUI() {
     statCurrentReward.innerText = `${curReward.toLocaleString()} Bills`;
 
     // Handle button disabled rules
-    btnDraw.disabled = (a <= 0 || currentHand.length >= 5);
-    btnDrawRandom.disabled = (a <= 0 || currentHand.length >= 5);
-    btnDouble.disabled = (a <= 0 || currentHand.length < 1 || currentHand.length > 2 || isDoubled || d <= 0);
-    btnStop.disabled = (a <= 0 || currentHand.length === 0);
-    btnAbandon.disabled = (a <= 0 || currentHand.length === 0);
+    btnDraw.disabled = (solveAttempts <= 0 || currentHand.length >= 5);
+    btnDrawRandom.disabled = (solveAttempts <= 0 || currentHand.length >= 5);
+    btnDouble.disabled = (solveAttempts <= 0 || currentHand.length < 1 || currentHand.length > 2 || isDoubled || d <= 0);
+    btnStop.disabled = (solveAttempts <= 0 || currentHand.length === 0);
+    btnAbandon.disabled = (solveAttempts <= 0 || currentHand.length === 0);
     btnUndo.disabled = (stateHistory.length === 0);
 
     // Adjust button double visual state
@@ -777,7 +778,7 @@ function updateUI() {
         btnDouble.classList.remove('active');
     }
 
-    if (a <= 0 && currentHand.length === 0) {
+    if (solveAttempts <= 0 && currentHand.length === 0) {
         tableBanner.innerText = `Bấm "Reset Ngày Mới" để bắt đầu ngày giả lập khác.`;
         tableBanner.style.color = 'var(--text-muted)';
     }
@@ -803,9 +804,9 @@ function updateUI() {
     }
 
     // Call mathematical solver
-    if (a > 0) {
-        const advice = solver.getBestAction(a, f, d, currentHand, isDoubled);
-        renderAdvice(advice, a, f, d);
+    if (solveAttempts > 0) {
+        const advice = solver.getBestAction(solveAttempts, f, d, currentHand, isDoubled);
+        renderAdvice(advice, solveAttempts, f, d);
     } else {
         // No attempts left
         renderAdvice({

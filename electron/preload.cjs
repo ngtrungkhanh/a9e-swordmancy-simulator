@@ -26,5 +26,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     setWindowMode: (mode) => ipcRenderer.send('set-window-mode', mode),
     minimizeWindow: () => ipcRenderer.send('minimize-window'),
     closeWindow: () => ipcRenderer.send('close-window'),
-    resizeWindow: (width, height) => ipcRenderer.send('resize-window', width, height)
+    resizeWindow: (width, height) => ipcRenderer.send('resize-window', width, height),
+    saveBugReport: (reportData) => ipcRenderer.invoke('save-bug-report', reportData),
+    saveTestScreenshot: (data) => ipcRenderer.invoke('save-test-screenshot', data)
 });

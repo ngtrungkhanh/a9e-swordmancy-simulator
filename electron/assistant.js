@@ -3,7 +3,6 @@
  * Logic trợ lý quét màn hình và tính toán tối ưu nước đi live.
  */
 
-// Starting Deck Presets (synchronized with app.js / Wiki)
 const DECK_PRESETS = {
     '1': { 1: 5, 2: 5, 3: 5, 4: 8, 5: 6 },
     '2': { 1: 4, 2: 5, 3: 6, 4: 6, 5: 7 },
@@ -44,11 +43,13 @@ const ACTION_CLASSES = {
 let attemptsLeft = 3;
 let freeAbandonsLeft = 3;
 let doublesLeft = 2;
-let selectedPreset = '4';
+let selectedPreset = 'auto';
+let lastRecommendedAction = null;
 let autoScanInterval = null;
 let lastScannedRemaining = null;
 let lastScannedHand = [];
 let lastScannedSlots = Array(5).fill(null);
+let lastSlotDetections = Array(5).fill(null);
 let accumulatedBills = 0;
 let scanStarted = false;
 let currentMode = 'REWARDED';
@@ -68,6 +69,7 @@ let stableTicks = 0;
 let retryCount = 0;
 let inTrial = false;
 let streamVideo = null;
+let lastSavedStateKey = "";
 
 // Stateful Round Tracking
 let currentRoundState = {
@@ -160,24 +162,8 @@ document.addEventListener('DOMContentLoaded', () => {
     syncStepperUI();
     updateAccumulatedBillsUI();
 
-    const savedPreset = localStorage.getItem('selectedPreset');
-    if (savedPreset !== null) {
-        selectedPreset = savedPreset;
-        document.getElementById('deck-preset').value = selectedPreset;
-    }
-
-    const savedCustomDeck = localStorage.getItem('customDeckPreset');
-    if (savedCustomDeck !== null) {
-        try {
-            DECK_PRESETS['custom'] = JSON.parse(savedCustomDeck);
-            for (let v = 1; v <= 5; v++) {
-                document.getElementById(`custom-deck-${v}`).value = DECK_PRESETS['custom'][v];
-            }
-        } catch (e) {
-            log(`Failed to parse saved custom deck: ${e.message}`);
-        }
-    }
-    toggleCustomDeckConfig();
+    selectedPreset = 'auto';
+    checkAndResetAbandons();
 
     // Load last window mode on startup
     const startMode = localStorage.getItem('currentWindowMode') || 'normal';
@@ -356,73 +342,155 @@ function setWindowMode(mode, fromMain = false) {
     localStorage.setItem('currentWindowMode', mode);
 }
 
+function checkAndResetAbandons() {
+    const now = new Date();
+    const lastResetStr = localStorage.getItem('lastAbandonsResetTime');
+    
+    // Mốc 3h sáng gần nhất
+    const mostRecent3AM = new Date(now);
+    mostRecent3AM.setHours(3, 0, 0, 0);
+    if (now < mostRecent3AM) {
+        mostRecent3AM.setDate(mostRecent3AM.getDate() - 1);
+    }
+    
+    let needsReset = false;
+    if (!lastResetStr) {
+        needsReset = true;
+    } else {
+        const lastReset = new Date(lastResetStr);
+        if (lastReset < mostRecent3AM) {
+            needsReset = true;
+        }
+    }
+    
+    if (needsReset) {
+        log(`checkAndResetAbandons: Đã vượt qua mốc 3h sáng hàng ngày. Reset Free Abandons trong REWARDED về 3.`);
+        localStorage.setItem('rewardedFreeAbandonsLeft', 3);
+        localStorage.setItem('lastAbandonsResetTime', now.toISOString());
+        
+        if (currentMode === 'REWARDED') {
+            freeAbandonsLeft = 3;
+            localStorage.setItem('freeAbandonsLeft', 3);
+            syncStepperUI();
+        }
+    }
+}
+
 function setupEventListeners() {
-    // Steppers Sidebar
-    document.getElementById('btn-attempts-minus').onclick = () => updateStepper('attempts', -1);
-    document.getElementById('btn-attempts-plus').onclick = () => updateStepper('attempts', 1);
+    // Steppers (Only Abandons is interactive/manual)
     document.getElementById('btn-abandons-minus').onclick = () => updateStepper('abandons', -1);
     document.getElementById('btn-abandons-plus').onclick = () => updateStepper('abandons', 1);
-    document.getElementById('btn-doubles-minus').onclick = () => updateStepper('doubles', -1);
-    document.getElementById('btn-doubles-plus').onclick = () => updateStepper('doubles', 1);
-
-    // Steppers HUD
-    document.getElementById('hud-btn-attempts-minus').onclick = () => updateStepper('attempts', -1);
-    document.getElementById('hud-btn-attempts-plus').onclick = () => updateStepper('attempts', 1);
     document.getElementById('hud-btn-abandons-minus').onclick = () => updateStepper('abandons', -1);
     document.getElementById('hud-btn-abandons-plus').onclick = () => updateStepper('abandons', 1);
-    document.getElementById('hud-btn-doubles-minus').onclick = () => updateStepper('doubles', -1);
-    document.getElementById('hud-btn-doubles-plus').onclick = () => updateStepper('doubles', 1);
 
     // Overlay Toggles
     document.getElementById('btn-toggle-overlay').onclick = () => setWindowMode('overlay');
-    document.getElementById('hud-btn-normal').onclick = () => setWindowMode('normal');
-
-    // Preset selection
-    document.getElementById('deck-preset').onchange = (e) => {
-        selectedPreset = e.target.value;
-        localStorage.setItem('selectedPreset', selectedPreset);
-        log(`Selected preset changed to ${selectedPreset}`);
-        toggleCustomDeckConfig();
-        if (lastScannedRemaining) {
-            runSolver(lastScannedRemaining.remainingDeck, lastScannedRemaining.isDoubled, lastScannedRemaining.isFreeTrial, lastScannedSlots, lastScannedRemaining.gameScore);
-        }
-    };
-
-    // Custom deck input changes
-    for (let v = 1; v <= 5; v++) {
-        document.getElementById(`custom-deck-${v}`).onchange = (e) => {
-            DECK_PRESETS['custom'][v] = parseInt(e.target.value) || 0;
-            localStorage.setItem('customDeckPreset', JSON.stringify(DECK_PRESETS['custom']));
-            log(`Custom deck ${v} BP updated to ${DECK_PRESETS['custom'][v]}`);
+    document.getElementById('btn-bug-report').onclick = async () => {
+        try {
+            updateBadgeStatus('ĐANG TẠO BÁO LỖI...', 'scanning');
+            
+            const canvas = document.getElementById('proc-canvas');
+            let screenshotData = null;
+            if (canvas && canvas.width > 0 && canvas.height > 0) {
+                screenshotData = canvas.toDataURL('image/png');
+            }
+            
+            const logDump = {
+                timestamp: new Date().toISOString(),
+                localStorage: {
+                    selectedPreset,
+                    currentMode,
+                    attemptsLeft,
+                    freeAbandonsLeft,
+                    doublesLeft,
+                    freeTrialAttemptsLeft: localStorage.getItem('freeTrialAttemptsLeft'),
+                    freeTrialFreeAbandonsLeft: localStorage.getItem('freeTrialFreeAbandonsLeft'),
+                    freeTrialDoublesLeft: localStorage.getItem('freeTrialDoublesLeft'),
+                    rewardedAttemptsLeft: localStorage.getItem('rewardedAttemptsLeft'),
+                    rewardedFreeAbandonsLeft: localStorage.getItem('rewardedFreeAbandonsLeft'),
+                    rewardedDoublesLeft: localStorage.getItem('rewardedDoublesLeft')
+                },
+                currentRoundState: {
+                    isActive: currentRoundState.isActive,
+                    isHighTrust: currentRoundState.isHighTrust,
+                    matchedPreset: currentRoundState.matchedPreset,
+                    lastTotalRemaining: currentRoundState.lastTotalRemaining,
+                    lastAttempts: currentRoundState.lastAttempts,
+                    lastFreeAbandons: currentRoundState.lastFreeAbandons,
+                    lastHand: currentRoundState.lastHand,
+                    estimatedStartingDeck: currentRoundState.estimatedStartingDeck
+                },
+                lastScannedRemaining,
+                lastScannedSlots,
+                lastSlotDetections
+            };
+            
+            if (window.electronAPI && window.electronAPI.saveBugReport) {
+                const res = await window.electronAPI.saveBugReport({
+                    screenshot: screenshotData,
+                    log: logDump
+                });
+                
+                if (res.success) {
+                    alert(`✅ Báo lỗi đã được lưu thành công!\nẢnh: ${res.pngFile}\nLog: ${res.jsonFile}\nThư mục: ${res.folder}`);
+                } else {
+                    alert(`❌ Không thể lưu báo lỗi: ${res.error}`);
+                }
+            } else {
+                alert('Môi trường trình duyệt không hỗ trợ lưu báo lỗi vào ổ đĩa. Vui lòng chạy ứng dụng Electron.');
+            }
+            
             if (lastScannedRemaining) {
-                runSolver(lastScannedRemaining.remainingDeck, lastScannedRemaining.isDoubled, lastScannedRemaining.isFreeTrial, lastScannedSlots, lastScannedRemaining.gameScore);
+                updateBadgeStatus('LIVE', 'success');
+            } else {
+                updateBadgeStatus('SẴN SÀNG (F4)');
             }
-        };
-    }
-
-    // Set starting deck from scan button
-    document.getElementById('btn-set-starting').onclick = () => {
-        if (lastScannedRemaining && lastScannedRemaining.remainingDeck) {
-            DECK_PRESETS['custom'] = { ...lastScannedRemaining.remainingDeck };
-            for (let v = 1; v <= 5; v++) {
-                document.getElementById(`custom-deck-${v}`).value = DECK_PRESETS['custom'][v];
-            }
-            selectedPreset = 'custom';
-            document.getElementById('deck-preset').value = 'custom';
-            localStorage.setItem('selectedPreset', 'custom');
-            localStorage.setItem('customDeckPreset', JSON.stringify(DECK_PRESETS['custom']));
-            toggleCustomDeckConfig();
-            runSolver(lastScannedRemaining.remainingDeck, lastScannedRemaining.isDoubled, lastScannedRemaining.isFreeTrial, lastScannedSlots, lastScannedRemaining.gameScore);
-            log(`Custom starting deck set from scan: ${JSON.stringify(DECK_PRESETS['custom'])}`);
-        } else {
-            alert('Vui lòng bấm quét màn hình (F4 hoặc nút SCAN) trước khi chọn lấy bộ bài gốc!');
+        } catch (e) {
+            alert(`Lỗi khi tạo báo lỗi: ${e.message}`);
+            updateBadgeStatus('LỖI QUÉT', 'error');
         }
     };
+    document.getElementById('hud-btn-normal').onclick = () => setWindowMode('normal');
+    
+    document.getElementById('hud-btn-test-capture').onclick = () => {
+        if (streamVideo && streamVideo.videoWidth && streamVideo.videoHeight) {
+            const canvas = document.getElementById('proc-canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = streamVideo.videoWidth;
+            canvas.height = streamVideo.videoHeight;
+            ctx.drawImage(streamVideo, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            
+            const filename = prompt("Nhập tên ảnh kiểm thử (lưu vào thư mục Screenshoot):", "test_screenshot.jpg");
+            if (filename) {
+                window.electronAPI.saveTestScreenshot({ filename, dataUrl }).then(res => {
+                    if (res && res.success) {
+                        log(`Test screenshot saved successfully: ${filename}`);
+                        alert(`Đã lưu ảnh kiểm thử: ${filename}`);
+                    } else {
+                        log(`Failed to save test screenshot: ${res ? res.error : 'unknown error'}`);
+                        alert(`Lỗi khi lưu ảnh: ${res ? res.error : 'unknown error'}`);
+                    }
+                });
+            }
+        } else {
+            alert("Không tìm thấy video stream hoạt động để chụp ảnh!");
+        }
+    };
+
+
 
     // Manual Free Trial Checkbox override
     document.getElementById('chk-free-trial').onchange = (e) => {
         const isFree = e.target.checked;
         log(`Manual Free Trial checkbox changed: ${isFree}`);
+        
+        // Reset round state on mode change
+        currentRoundState.isActive = false;
+        currentRoundState.estimatedStartingDeck = null;
+        currentRoundState.matchedPreset = 'none';
+        currentRoundState.isHighTrust = false;
+        
         switchMode(isFree ? 'FREE_TRIAL' : 'REWARDED');
         if (isFree && lastScannedSlots.every(card => card === null)) {
             attemptsLeft = 1;
@@ -438,9 +506,9 @@ function setupEventListeners() {
         }
         if (lastScannedRemaining) {
             lastScannedRemaining.isFreeTrial = isFree;
-            runSolver(lastScannedRemaining.remainingDeck, lastScannedRemaining.isDoubled, isFree, lastScannedSlots, lastScannedRemaining.gameScore);
+            runSolver(lastScannedRemaining.remainingDeck, lastScannedRemaining.isDoubled, isFree, lastScannedSlots, lastScannedRemaining.gameScore, lastSlotDetections);
         } else {
-            runSolver({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }, false, isFree, Array(5).fill(null));
+            runSolver({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }, false, isFree, Array(5).fill(null), null, lastSlotDetections);
         }
     };
 
@@ -468,7 +536,7 @@ function setupEventListeners() {
         log('Reset Day clicked: states set to 3, 3, 2, bills set to 0');
         
         if (lastScannedRemaining) {
-            runSolver(lastScannedRemaining.remainingDeck, lastScannedRemaining.isDoubled, lastScannedRemaining.isFreeTrial, lastScannedSlots, lastScannedRemaining.gameScore);
+            runSolver(lastScannedRemaining.remainingDeck, lastScannedRemaining.isDoubled, lastScannedRemaining.isFreeTrial, lastScannedSlots, lastScannedRemaining.gameScore, lastSlotDetections);
         }
     };
 
@@ -902,9 +970,6 @@ function updateStepper(type, delta) {
         } else {
             localStorage.setItem('freeTrialAttemptsLeft', attemptsLeft);
         }
-        if (attemptsLeft === 0) {
-            switchMode('FREE_TRIAL');
-        }
     } else if (type === 'abandons') {
         freeAbandonsLeft = Math.max(0, Math.min(3, freeAbandonsLeft + delta));
         localStorage.setItem('freeAbandonsLeft', freeAbandonsLeft);
@@ -967,18 +1032,41 @@ function processRawScreenshot(width, height, buffer) {
     };
     
     const state = window.scanFullState(imageSource, activeConfig);
-    const validation = validateScanState(state);
+    const validation = validateScanState(state, width, height);
     
     if (validation.status === 'inactive') {
         log('processRawScreenshot: UI determined to be inactive.');
+        
+        // Auto test mode save for inactive transition
+        const chkTestMode = document.getElementById('chk-test-mode');
+        const isTestMode = chkTestMode && chkTestMode.checked;
+        if (isTestMode && lastSavedStateKey && lastSavedStateKey !== "false") {
+            lastSavedStateKey = "false";
+            const canvas = document.getElementById('proc-canvas');
+            if (canvas && canvas.width > 0 && canvas.height > 0) {
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+                const filename = getAutoFilename(state, false, []);
+                if (filename) {
+                    window.electronAPI.saveTestScreenshot({ filename, dataUrl }).then(res => {
+                        if (res && res.success) {
+                            log(`[Test Mode Auto-Save] Saved inactive: ${filename}`);
+                        }
+                    });
+                }
+            }
+        }
+        
         inTrial = false;
+        currentRoundState.isActive = false;
         updateBadgeStatus('SẴN SÀNG (F4)');
+        showWarningsInUi(null);
         return;
     }
     
     if (validation.status === 'retry') {
         log(`processRawScreenshot: Validation failed (status: retry). Keeping previous state. Warnings: ${validation.warnings.join(', ')}`);
         updateBadgeStatus('OCR CHƯA CHẮC', 'scanning');
+        showWarningsInUi(validation.warnings);
         return;
     }
     
@@ -1006,12 +1094,34 @@ function processScreenshot(dataUrl) {
         };
         
         const state = window.scanFullState(imageSource, activeConfig);
-        const validation = validateScanState(state);
+        const validation = validateScanState(state, img.width, img.height);
         
         if (validation.status === 'inactive') {
             log('processScreenshot: UI determined to be inactive.');
+            
+            // Auto test mode save for inactive transition
+            const chkTestMode = document.getElementById('chk-test-mode');
+            const isTestMode = chkTestMode && chkTestMode.checked;
+            if (isTestMode && lastSavedStateKey && lastSavedStateKey !== "false") {
+                lastSavedStateKey = "false";
+                const canvas = document.getElementById('proc-canvas');
+                if (canvas && canvas.width > 0 && canvas.height > 0) {
+                    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+                    const filename = getAutoFilename(state, false, []);
+                    if (filename) {
+                        window.electronAPI.saveTestScreenshot({ filename, dataUrl }).then(res => {
+                            if (res && res.success) {
+                                log(`[Test Mode Auto-Save] Saved inactive: ${filename}`);
+                            }
+                        });
+                    }
+                }
+            }
+            
             inTrial = false;
+            currentRoundState.isActive = false;
             updateBadgeStatus('SẴN SÀNG (F4)');
+            showWarningsInUi(null);
             removeScanningFlash();
             return;
         }
@@ -1019,6 +1129,7 @@ function processScreenshot(dataUrl) {
         if (validation.status === 'retry') {
             log(`processScreenshot: Validation failed (status: retry). Keeping previous state. Warnings: ${validation.warnings.join(', ')}`);
             updateBadgeStatus('OCR CHƯA CHẮC', 'scanning');
+            showWarningsInUi(validation.warnings);
             removeScanningFlash();
             return;
         }
@@ -1044,7 +1155,7 @@ function runScanPipeline(ctx, w, h) {
         };
         
         const state = window.scanFullState(imageSource, activeConfig);
-        const validation = validateScanState(state);
+        const validation = validateScanState(state, w, h);
         
         if (validation.status === 'retry') {
             if (retryCount < 3) {
@@ -1062,14 +1173,37 @@ function runScanPipeline(ctx, w, h) {
             } else {
                 log(`runScanPipeline: Validation failed after 3 retries. Keeping previous state. Warnings: ${validation.warnings.join(', ')}`);
                 updateBadgeStatus('OCR CHƯA CHẮC', 'scanning');
+                showWarningsInUi(validation.warnings);
                 return;
             }
         }
         
         if (validation.status === 'inactive') {
             log('runScanPipeline: UI determined to be inactive.');
+            
+            // Auto test mode save for inactive transition
+            const chkTestMode = document.getElementById('chk-test-mode');
+            const isTestMode = chkTestMode && chkTestMode.checked;
+            if (isTestMode && lastSavedStateKey && lastSavedStateKey !== "false") {
+                lastSavedStateKey = "false";
+                const canvas = document.getElementById('proc-canvas');
+                if (canvas && canvas.width > 0 && canvas.height > 0) {
+                    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+                    const filename = getAutoFilename(state, false, []);
+                    if (filename) {
+                        window.electronAPI.saveTestScreenshot({ filename, dataUrl }).then(res => {
+                            if (res && res.success) {
+                                log(`[Test Mode Auto-Save] Saved inactive: ${filename}`);
+                            }
+                        });
+                    }
+                }
+            }
+            
             inTrial = false;
+            currentRoundState.isActive = false;
             updateBadgeStatus('SẴN SÀNG (F4)');
+            showWarningsInUi(null);
             return;
         }
         
@@ -1081,13 +1215,22 @@ function runScanPipeline(ctx, w, h) {
     }
 }
 
-function validateScanState(state) {
+function validateScanState(state, w, h) {
     const warnings = [];
+    
+    // Check aspect ratio
+    if (w && h) {
+        const ratio = w / h;
+        if (Math.abs(ratio - (16 / 9)) >= 0.05) {
+            warnings.push(`Tỷ lệ màn hình hiện tại (${(w/h).toFixed(2)}:1) không phải 16:9. OCR có thể bị lệch tọa độ. Hãy đổi độ phân giải game về tỷ lệ 16:9 (ví dụ: 1920x1080).`);
+        }
+    }
+    
     const deckSum = Object.values(state.remainingDeck).reduce((a, b) => a + b, 0);
     const rawHand = state.scannedSlots.filter(v => v !== null);
     
     const totalScannedCards = deckSum + rawHand.length;
-    if (!state.isBracketPresent && totalScannedCards < 15) {
+    if (!state.isBracketPresent && totalScannedCards < 10) {
         return { status: 'inactive', warnings: ['Outside Trial UI (low card count)'] };
     }
     
@@ -1098,60 +1241,76 @@ function validateScanState(state) {
         }
     }
     
-    // Mốc đối chiếu xuất phát: Ưu tiên bộ bài tự động nhận diện tin cậy cao,
-    // nếu chưa có thì dùng bộ bài của Preset được chọn trên giao diện UI
-    const startingDeck = (currentRoundState.isActive && currentRoundState.isHighTrust)
-        ? currentRoundState.estimatedStartingDeck
-        : DECK_PRESETS[selectedPreset];
+    // Sửa lỗi chữ số hand bằng checksum (gameScore) nếu chỉ có đúng 1 khe trống/null
+    const hand = repairHandSlots(state.scannedSlots, state.slotDetections, state.gameScore);
+    
+    // Kiểm tra trị số bài [1, 5]
+    const invalidCards = hand.filter(v => v < 1 || v > 5);
+    if (invalidCards.length > 0) {
+        warnings.push(`Phát hiện giá trị quân bài bất thường: [${invalidCards.join(', ')}].`);
+        return { status: 'retry', warnings };
+    }
+    
+    // Kiểm tra chuyển đổi trạng thái so với khung hình trước
+    if (lastScannedRemaining) {
+        const prevSum = Object.values(lastScannedRemaining.remainingDeck).reduce((a, b) => a + b, 0);
+        const currSum = deckSum;
+        const prevHandSize = lastScannedHand ? lastScannedHand.length : 0;
+        const currHandSize = hand.length;
         
-    const deducedHand = [];
-    if (startingDeck) {
-        for (let bp = 1; bp <= 5; bp++) {
-            const diff = startingDeck[bp] - state.remainingDeck[bp];
-            if (diff >= 0) {
-                for (let i = 0; i < diff; i++) {
-                    deducedHand.push(bp);
+        // Chỉ kiểm tra khi không phải reset ván mới (deckSum không tăng)
+        if (currSum <= prevSum) {
+            if (currSum === prevSum - 1) {
+                // Rút bài: bài trên tay phải tăng đúng 1 lá
+                if (currHandSize !== prevHandSize + 1) {
+                    warnings.push(`Chuyển đổi rút bài chưa ổn định: Túi bài giảm 1 nhưng bài trên tay có ${currHandSize} lá (Trước: ${prevHandSize} lá).`);
+                    return { status: 'retry', warnings };
+                }
+            } else if (currSum === prevSum) {
+                // Giữ nguyên: bài trên tay không được thay đổi
+                if (currHandSize !== prevHandSize) {
+                    warnings.push(`Bài trên tay thay đổi bất thường (${prevHandSize} -> ${currHandSize}) khi túi bài không đổi.`);
+                    return { status: 'retry', warnings };
+                }
+            } else if (currSum < prevSum - 1) {
+                // Quét mất mát nhiều lá bài cùng lúc (bất thường)
+                warnings.push(`Túi bài giảm đột ngột ${prevSum - currSum} lá.`);
+                return { status: 'retry', warnings };
+            }
+        }
+    }
+    
+    // Kiểm tra tính hợp lệ của bài quét với Preset nếu chọn Preset cụ thể (không phải 'auto')
+    if (selectedPreset !== 'auto') {
+        const startingDeck = DECK_PRESETS[selectedPreset];
+        if (startingDeck) {
+            const totalStarting = Object.values(startingDeck).reduce((a, b) => a + b, 0);
+            const handCounts = countCards(hand);
+            let sumMismatch = false;
+            
+            // 1. Kiểm tra xem số lượng bài quét được của từng loại có vượt quá Preset gốc không
+            for (let bp = 1; bp <= 5; bp++) {
+                const currentTotal = (state.remainingDeck[bp] || 0) + (handCounts[bp] || 0);
+                if (currentTotal > startingDeck[bp]) {
+                    warnings.push(`Lá ${bp} BP: Tổng quét ${currentTotal} vượt quá số lượng ban đầu ${startingDeck[bp]} của preset.`);
+                    sumMismatch = true;
                 }
             }
-        }
-    }
-    
-    const useDeduced = shouldUseDeducedHand(startingDeck, state.remainingDeck, rawHand, state.gameScore);
-    const hand = useDeduced
-        ? reconcileHandSlots(state.scannedSlots, deducedHand)
-        : rawHand;
-        
-    if (useDeduced) {
-        log(`validateScanState: Using reconciled hand [${hand.join(', ')}] based on deduced hand [${deducedHand.join(', ')}]`);
-    }
-    
-    if (startingDeck) {
-        const totalStarting = Object.values(startingDeck).reduce((a, b) => a + b, 0);
-        const handCounts = countCards(hand);
-        let sumMismatch = false;
-        
-        // 1. Kiểm tra xem số lượng từng loại bài quét được có vượt quá số lượng ban đầu của preset không
-        for (let bp = 1; bp <= 5; bp++) {
-            const currentTotal = (state.remainingDeck[bp] || 0) + (handCounts[bp] || 0);
-            if (currentTotal > startingDeck[bp]) {
-                warnings.push(`Lá ${bp} BP: Tổng quét ${currentTotal} vượt quá số lượng ban đầu ${startingDeck[bp]} của preset.`);
+            
+            // 2. Kiểm tra tổng số lượng bài quét được so với Preset
+            const currentSum = deckSum + hand.length;
+            if (currentSum !== totalStarting) {
+                warnings.push(`Tổng số lá bài lệch: Quét được ${currentSum}, Preset yêu cầu ${totalStarting}.`);
                 sumMismatch = true;
             }
-        }
-        
-        // 2. Kiểm tra tổng số bài quét được có khớp với tổng số bài của preset không
-        const currentSum = deckSum + hand.length;
-        if (currentSum !== totalStarting) {
-            warnings.push(`Tổng số lá bài lệch: Quét được ${currentSum}, Preset yêu cầu ${totalStarting}.`);
-            sumMismatch = true;
-        }
-        
-        if (sumMismatch) {
-            return { status: 'retry', warnings };
+            
+            if (sumMismatch) {
+                return { status: 'retry', warnings };
+            }
         }
     }
     
-    // 3. Kiểm tra chéo giữa điểm tự tính từ bài trên tay và điểm quét được từ game
+    // Kiểm tra chéo điểm số checksum
     if (state.gameScore !== null && state.gameScore !== undefined) {
         const calculatedScore = hand.reduce((acc, val) => acc + val, 0) % 11;
         if (calculatedScore !== state.gameScore) {
@@ -1168,6 +1327,7 @@ function validateScanState(state) {
 }
 
 function commitScanState(state, warnings) {
+    checkAndResetAbandons();
     switchMode(state.isFreeTrial ? 'FREE_TRIAL' : 'REWARDED');
     
     if (state.isFreeTrial && state.scannedSlots.every(card => card === null)) {
@@ -1185,19 +1345,37 @@ function commitScanState(state, warnings) {
     }
     
     if (!state.isFreeTrial) {
-        attemptsLeft = state.attemptsLeft;
-        doublesLeft = state.doublesLeft;
-        localStorage.setItem('attemptsLeft', attemptsLeft);
-        localStorage.setItem('rewardedAttemptsLeft', attemptsLeft);
-        localStorage.setItem('doublesLeft', doublesLeft);
-        localStorage.setItem('rewardedDoublesLeft', doublesLeft);
-        syncStepperUI();
+        let attemptsChanged = false;
+        let doublesChanged = false;
+        if (state.attemptsLeft !== null) {
+            attemptsLeft = state.attemptsLeft;
+            localStorage.setItem('attemptsLeft', attemptsLeft);
+            localStorage.setItem('rewardedAttemptsLeft', attemptsLeft);
+            attemptsChanged = true;
+        }
+        if (state.doublesLeft !== null) {
+            doublesLeft = state.doublesLeft;
+            localStorage.setItem('doublesLeft', doublesLeft);
+            localStorage.setItem('rewardedDoublesLeft', doublesLeft);
+            doublesChanged = true;
+        }
+        if (attemptsChanged || doublesChanged) {
+            syncStepperUI();
+        }
     }
+    
+    const hand = repairHandSlots(normalizeScannedSlots(state.scannedSlots), state.slotDetections || lastSlotDetections, state.gameScore);
     
     if (lastScannedRemaining) {
         const prevSum = Object.values(lastScannedRemaining.remainingDeck).reduce((a, b) => a + b, 0);
         const currSum = Object.values(state.remainingDeck).reduce((a, b) => a + b, 0);
-        const startingDeck = DECK_PRESETS[selectedPreset];
+        
+        let startingDeck;
+        if (selectedPreset === 'auto') {
+            startingDeck = buildEffectiveDeck(state.remainingDeck, hand);
+        } else {
+            startingDeck = DECK_PRESETS[selectedPreset] || DECK_PRESETS['custom'];
+        }
         const startingSum = Object.values(startingDeck).reduce((a, b) => a + b, 0);
         
         if (prevSum < startingSum && currSum > prevSum) {
@@ -1214,16 +1392,31 @@ function commitScanState(state, warnings) {
                 localStorage.setItem('freeTrialDoublesLeft', 0);
                 syncStepperUI();
             } else {
-                const prevAttempts = lastScannedRemaining.attemptsLeft;
-                const currAttempts = state.attemptsLeft;
-                if (prevAttempts !== null && currAttempts !== null && currAttempts >= prevAttempts) {
-                    log('commitScanState: Attempts did not decrease, counting as ABANDON.');
-                    freeAbandonsLeft = Math.max(0, freeAbandonsLeft - 1);
-                    localStorage.setItem('freeAbandonsLeft', freeAbandonsLeft);
-                    localStorage.setItem('rewardedFreeAbandonsLeft', freeAbandonsLeft);
-                    syncStepperUI();
+                const wasActiveBeforeReset = currentRoundState.isActive;
+                if (wasActiveBeforeReset) {
+                    if (lastRecommendedAction === 'Stop') {
+                        log('commitScanState: Reset detected while active, but last action was STOP -> normal victory completion (Win).');
+                        if (lastScannedHand && lastScannedHand.length > 0) {
+                            const sumHand = lastScannedHand.reduce((acc, val) => acc + val, 0);
+                            const scoreHand = sumHand % 11;
+                            const levelRewards = REWARDS[4];
+                            const reward = levelRewards[scoreHand] || 0;
+                            const prevIsDoubled = lastScannedRemaining.isDoubled;
+                            const roundReward = reward * (prevIsDoubled ? 2 : 1);
+                            
+                            accumulatedBills += roundReward;
+                            localStorage.setItem('accumulatedBills', accumulatedBills);
+                            updateAccumulatedBillsUI();
+                        }
+                    } else {
+                        log(`commitScanState: Reset detected while active, last action was ${lastRecommendedAction} -> counting as ABANDON.`);
+                        freeAbandonsLeft = Math.max(0, freeAbandonsLeft - 1);
+                        localStorage.setItem('freeAbandonsLeft', freeAbandonsLeft);
+                        localStorage.setItem('rewardedFreeAbandonsLeft', freeAbandonsLeft);
+                        syncStepperUI();
+                    }
                 } else {
-                    log('commitScanState: Normal round completion. Adding rewards.');
+                    log('commitScanState: Reset detected after inactive state, counting as NORMAL COMPLETION (Win). Adding rewards.');
                     if (lastScannedHand && lastScannedHand.length > 0) {
                         const sumHand = lastScannedHand.reduce((acc, val) => acc + val, 0);
                         const scoreHand = sumHand % 11;
@@ -1252,205 +1445,95 @@ function commitScanState(state, warnings) {
     if (warnings) {
         log(`commitScanState completed with warning: ${warnings.join(', ')}`);
         updateBadgeStatus('OCR CHƯA CHẮC', 'scanning');
+        showWarningsInUi(warnings);
     } else {
         updateBadgeStatus('LIVE', 'success');
+        showWarningsInUi(null);
+    }
+    
+    // Auto test mode save
+    const chkTestMode = document.getElementById('chk-test-mode');
+    const isTestMode = chkTestMode && chkTestMode.checked;
+    if (isTestMode) {
+        const att = state.attemptsLeft !== null ? state.attemptsLeft : 'null';
+        const dbl = state.doublesLeft !== null ? state.doublesLeft : 'null';
+        const x2Status = state.isDoubled ? 'on' : 'off';
+        const handStr = hand.join('_');
+        const currentStateKey = `true_${state.isFreeTrial}_${att}_${freeAbandonsLeft}_${dbl}_${x2Status}_${handStr}`;
+        
+        if (currentStateKey !== lastSavedStateKey) {
+            lastSavedStateKey = currentStateKey;
+            const canvas = document.getElementById('proc-canvas');
+            if (canvas && canvas.width > 0 && canvas.height > 0) {
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+                const filename = getAutoFilename(state, true, hand);
+                if (filename) {
+                    window.electronAPI.saveTestScreenshot({ filename, dataUrl }).then(res => {
+                        if (res && res.success) {
+                            log(`[Test Mode Auto-Save] Saved: ${filename}`);
+                        } else {
+                            log(`[Test Mode Auto-Save] Error saving: ${res ? res.error : 'unknown'}`);
+                        }
+                    });
+                }
+            }
+        }
     }
     
     const scanTime = new Date().toLocaleTimeString();
     document.getElementById('scan-meta').innerText = `Cập nhật lúc ${scanTime}. Nhân đôi: ${state.isDoubled ? 'BẬT' : 'TẮT'}`;
     
-    runSolver(state.remainingDeck, state.isDoubled, state.isFreeTrial, state.scannedSlots, state.gameScore);
+    runSolver(state.remainingDeck, state.isDoubled, state.isFreeTrial, state.scannedSlots, state.gameScore, state.slotDetections);
 }
 
-function runSolver(remainingDeck, isDoubled, isFreeTrial, scannedSlots, gameScore = null) {
+function runSolver(remainingDeck, isDoubled, isFreeTrial, scannedSlots, gameScore = null, slotDetections = null) {
     const activeConfig = window.getActiveConfig();
     const normalizedSlots = normalizeScannedSlots(scannedSlots);
-    const scannedHand = compactSlots(normalizedSlots);
+    
+    if (slotDetections) {
+        lastSlotDetections = slotDetections;
+    }
+    
+    const hand = repairHandSlots(normalizedSlots, slotDetections || lastSlotDetections, gameScore);
+    lastScannedHand = hand;
     
     const currSum = Object.values(remainingDeck).reduce((a, b) => a + b, 0);
     
-    // 1. Detect Round Reset & Reset Triggers
-    let shouldReset = false;
-    
-    if (!currentRoundState.isActive) {
-        shouldReset = true; // Not active yet, initialize
-    } else {
-        // Trigger 1: Attempts decreased
-        if (attemptsLeft < currentRoundState.lastAttempts) {
-            log(`Round Reset Trigger: Attempts decreased from ${currentRoundState.lastAttempts} to ${attemptsLeft}`);
-            shouldReset = true;
-        }
-        // Trigger 2: Free Abandons decreased
-        else if (freeAbandonsLeft < currentRoundState.lastFreeAbandons) {
-            log(`Round Reset Trigger: Free Abandons decreased from ${currentRoundState.lastFreeAbandons} to ${freeAbandonsLeft}`);
-            shouldReset = true;
-        }
-        // Trigger 3: Hand is empty
-        else if (scannedHand.length === 0 && currentRoundState.lastHand.length > 0) {
-            log(`Round Reset Trigger: Hand became empty`);
-            shouldReset = true;
-        }
-        // Trigger 4: Remaining deck sum increased significantly
-        else if (currSum > currentRoundState.lastTotalRemaining + 2) {
-            log(`Round Reset Trigger: Deck count sum increased from ${currentRoundState.lastTotalRemaining} to ${currSum}`);
-            shouldReset = true;
-        }
-        // Trigger 5: Hand mismatch (at least 2 cards changed and not a subset)
-        else if (currentRoundState.lastHand.length > 0 && scannedHand.length > 0) {
-            let isContinuation = true;
-            let lastHandCopy = [...currentRoundState.lastHand];
-            for (const card of lastHandCopy) {
-                const idx = scannedHand.indexOf(card);
-                if (idx === -1) {
-                    isContinuation = false;
-                    break;
-                }
-            }
-            
-            if (!isContinuation) {
-                let mismatchCount = 0;
-                for (let i = 0; i < 5; i++) {
-                    const prevVal = lastScannedSlots ? lastScannedSlots[i] : null;
-                    const newVal = normalizedSlots[i];
-                    if (prevVal !== newVal && prevVal !== null && newVal !== null) {
-                        mismatchCount++;
-                    }
-                }
-                if (mismatchCount >= 2) {
-                    log(`Round Reset Trigger: Hand mismatch detected (mismatch count: ${mismatchCount})`);
-                    shouldReset = true;
-                }
-            }
-        }
-    }
-    
-    if (shouldReset) {
-        log(`Initializing / Resetting round state.`);
-        currentRoundState.isActive = false;
-        currentRoundState.estimatedStartingDeck = null;
-        currentRoundState.matchedPreset = 'none';
-        currentRoundState.isHighTrust = false;
-    }
-    
-    // 2. Dynamic Starting Deck Estimation
-    if (!currentRoundState.isActive && scannedHand.length > 0) {
-        const handCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-        scannedHand.forEach(card => {
-            if (card >= 1 && card <= 5) handCounts[card]++;
-        });
-        
-        const estimatedStarting = {};
-        for (let bp = 1; bp <= 5; bp++) {
-            estimatedStarting[bp] = (remainingDeck[bp] || 0) + handCounts[bp];
-        }
-        
-        log(`Dynamically estimated starting deck: ${JSON.stringify(estimatedStarting)}`);
-        
-        let matchedKey = 'none';
-        for (const [key, presetDeck] of Object.entries(DECK_PRESETS)) {
-            if (key === 'custom') continue;
-            let isMatch = true;
-            for (let bp = 1; bp <= 5; bp++) {
-                if (presetDeck[bp] !== estimatedStarting[bp]) {
-                    isMatch = false;
-                    break;
-                }
-            }
-            if (isMatch) {
-                matchedKey = key;
-                break;
-            }
-        }
-        
+    // Bật isActive = true khi bắt đầu chơi (có bài trên tay)
+    if (!currentRoundState.isActive && hand.length > 0) {
         currentRoundState.isActive = true;
+        log(`Round started. Set isActive = true.`);
+    }
+    
+    // Cập nhật thông số ván bài phục vụ logic Win/Abandon
+    if (currentRoundState.isActive) {
         currentRoundState.lastTotalRemaining = currSum;
         currentRoundState.lastAttempts = attemptsLeft;
         currentRoundState.lastFreeAbandons = freeAbandonsLeft;
-        currentRoundState.lastHand = [...scannedHand];
-        
-        if (matchedKey !== 'none') {
-            currentRoundState.estimatedStartingDeck = { ...DECK_PRESETS[matchedKey] };
-            currentRoundState.matchedPreset = matchedKey;
-            currentRoundState.isHighTrust = true;
-            log(`Dynamic Deck Match: Preset ${matchedKey} (High Trust)`);
-            
-            // Auto-update select preset in UI
-            const selectEl = document.getElementById('deck-preset');
-            if (selectEl) {
-                selectEl.value = matchedKey;
-                selectedPreset = matchedKey;
-                localStorage.setItem('selectedPreset', matchedKey);
-            }
-        } else {
-            currentRoundState.estimatedStartingDeck = estimatedStarting;
-            currentRoundState.matchedPreset = 'none';
-            currentRoundState.isHighTrust = false;
-            log(`Dynamic Deck Match: No preset matches. Using raw estimate (Low Trust)`);
-        }
-    } else if (currentRoundState.isActive) {
-        currentRoundState.lastTotalRemaining = currSum;
-        currentRoundState.lastAttempts = attemptsLeft;
-        currentRoundState.lastFreeAbandons = freeAbandonsLeft;
-        currentRoundState.lastHand = [...scannedHand];
+        currentRoundState.lastHand = [...hand];
     }
     
-    // Choose starting deck based on trust
-    const startingDeck = currentRoundState.isHighTrust
-        ? currentRoundState.estimatedStartingDeck
-        : DECK_PRESETS[selectedPreset]; // Fallback to manual selection if not in high trust
-        
-    // Calculate cards on hand (deducedHand)
-    const deducedHand = [];
-    let hasNegativeError = false;
-    
-    for (let bp = 1; bp <= 5; bp++) {
-        const diff = startingDeck[bp] - remainingDeck[bp];
-        if (diff < 0) {
-            hasNegativeError = true;
-        } else {
-            for (let i = 0; i < diff; i++) {
-                deducedHand.push(bp);
-            }
-        }
-    }
-    
-    if (hasNegativeError && currentRoundState.isHighTrust) {
-        log(`Warning: Scanned deck counts exceed auto-detected preset.`);
-        currentRoundState.isHighTrust = false;
-        log(`Degrading to Low Trust due to negative error.`);
+    // Xác định starting deck cho Solver
+    let solverDeck;
+    if (selectedPreset === 'auto') {
+        solverDeck = buildEffectiveDeck(remainingDeck, hand);
+    } else {
+        solverDeck = DECK_PRESETS[selectedPreset] || DECK_PRESETS['custom'];
     }
     
     lastScannedSlots = normalizedSlots;
-    log(`Deduced Hand: [${deducedHand.join(', ')}]`);
-    
-    const canUseDeducedHand = shouldUseDeducedHand(startingDeck, remainingDeck, scannedHand, gameScore);
-    
-    const hand = canUseDeducedHand
-        ? reconcileHandSlots(normalizedSlots, deducedHand)
-        : scannedHand;
-        
-    const solverDeck = canUseDeducedHand
-        ? startingDeck
-        : buildEffectiveDeck(remainingDeck, hand);
-        
-    log(`Hand Source: ${canUseDeducedHand ? 'slots+deduced' : 'slot-only fallback (Low Trust)'}`);
-    log(`Solver Deck Source: ${canUseDeducedHand ? 'auto-detected preset' : 'effective remaining+hand'} [${Object.values(solverDeck).join(', ')}]`);
-    log(`Reconciled Hand: [${hand.join(', ')}]`);
-    lastScannedHand = hand;
+    log(`Solver Hand: [${hand.join(', ')}]`);
+    log(`Solver Deck Source: ${selectedPreset === 'auto' ? 'Dynamic OCR (remaining+hand)' : `Preset Locked (${selectedPreset})`} [${Object.values(solverDeck).join(', ')}]`);
     
     // Render Preset info in scan-meta if active
     const scanMetaEl = document.getElementById('scan-meta');
     if (scanMetaEl) {
         const scanTime = new Date().toLocaleTimeString();
         let presetText = "";
-        if (currentRoundState.isActive) {
-            if (currentRoundState.isHighTrust) {
-                presetText = ` | Tự động: Preset ${currentRoundState.matchedPreset} (Tin cậy cao)`;
-            } else {
-                presetText = ` | Tự động: Không xác định (Tin cậy thấp)`;
-            }
+        if (selectedPreset === 'auto') {
+            presetText = ` | Bộ bài gốc: [ ${Object.values(solverDeck).join(', ')} ] (Tự động OCR)`;
         } else {
-            presetText = ` | Chờ ván mới...`;
+            presetText = ` | Khóa Preset: ${selectedPreset}`;
         }
         const currentMeta = scanMetaEl.innerText;
         const timeMatch = currentMeta.match(/Quét xong lúc \d+:\d+:\d+/);
@@ -1463,12 +1546,7 @@ function runSolver(remainingDeck, isDoubled, isFreeTrial, scannedSlots, gameScor
     
     // Format hand for Overlay HUD
     document.getElementById('hud-hand-display').innerText = `[ ${hand.join(' | ') || '-'} ]`;
-
-    // Auto-detect Free Trial if attempts is 0
-    if (attemptsLeft === 0) {
-        isFreeTrial = true;
-    }
-
+    
     if (isFreeTrial) {
         isDoubled = false;
     }
@@ -1482,8 +1560,18 @@ function runSolver(remainingDeck, isDoubled, isFreeTrial, scannedSlots, gameScor
 
     // Set parameters based on mode
     let solveAttempts = attemptsLeft;
+    if (!isFreeTrial && hand.length > 0) {
+        solveAttempts = Math.min(3, attemptsLeft + 1);
+    }
     let solveAbandons = freeAbandonsLeft;
     let solveDoubles = doublesLeft;
+
+    // Ép tham số đầu vào cho solver ở chế độ Free Trial (1 attempt, 0 abandons, 0 doubles)
+    if (isFreeTrial) {
+        solveAttempts = 1;
+        solveAbandons = 0;
+        solveDoubles = 0;
+    }
 
     if (isFreeTrial) {
         // Show Steppers UI
@@ -1521,6 +1609,7 @@ function runSolver(remainingDeck, isDoubled, isFreeTrial, scannedSlots, gameScor
     const advice = solver.getBestAction(solveAttempts, solveAbandons, solveDoubles, hand, isDoubled);
 
     log(`Solver Action: ${advice.action}, EV: ${advice.ev.toFixed(1)}`);
+    lastRecommendedAction = advice.action;
 
     // Render Suggestion on normal UI
     const sBox = document.getElementById('suggestion-box');
@@ -1693,67 +1782,39 @@ function countCards(hand) {
     return counts;
 }
 
-function shouldUseDeducedHand(startingDeck, remainingDeck, scannedHand, gameScore) {
-    if (DEBUG_SLOT_OCR_ONLY) return false;
+function repairHandSlots(slots, slotDetections, gameScore) {
+    const hand = [...slots];
     
-    const isTrustworthy = currentRoundState.isHighTrust || (selectedPreset && selectedPreset !== 'custom');
-    if (!isTrustworthy) return false;
-    if (!startingDeck) return false;
-    
-    // Check for negative error
-    let hasNegativeError = false;
-    const deducedHand = [];
-    for (let bp = 1; bp <= 5; bp++) {
-        const diff = startingDeck[bp] - remainingDeck[bp];
-        if (diff < 0) {
-            hasNegativeError = true;
-        } else {
-            for (let i = 0; i < diff; i++) {
-                deducedHand.push(bp);
+    // Đếm các vị trí có bài vật lý nhưng OCR bị null
+    const unrecognizedIndices = [];
+    let knownSum = 0;
+    for (let i = 0; i < 5; i++) {
+        if (slotDetections && slotDetections[i] !== null) {
+            if (hand[i] === null) {
+                unrecognizedIndices.push(i);
+            } else {
+                knownSum += hand[i];
             }
         }
     }
     
-    if (hasNegativeError) return false;
-    
-    if (gameScore !== null && gameScore !== undefined) {
-        const deducedScore = deducedHand.reduce((a, b) => a + b, 0) % 11;
-        const scannedScore = scannedHand.reduce((a, b) => a + b, 0) % 11;
-        
-        if (deducedScore === gameScore) {
-            return true;
-        } else if (scannedScore === gameScore) {
-            return false;
-        }
-    }
-    
-    return (scannedHand.length === 0 || deducedHand.length >= scannedHand.length);
-}
-
-function reconcileHandSlots(slots, deducedHand) {
-    const reconciled = Array(5).fill(null);
-    const remainingDeduced = [...deducedHand];
-    
-    // First pass: match slot cards that exist in deducedHand
-    for (let i = 0; i < slots.length; i++) {
-        const card = slots[i];
-        if (card !== null) {
-            const idx = remainingDeduced.indexOf(card);
-            if (idx !== -1) {
-                reconciled[i] = card;
-                remainingDeduced.splice(idx, 1);
+    // Nếu có đúng 1 quân bài bị mất số và có điểm checksum gameScore, tự động khôi phục
+    if (unrecognizedIndices.length === 1 && gameScore !== null && gameScore !== undefined) {
+        const missingIdx = unrecognizedIndices[0];
+        let foundDigit = null;
+        for (let x = 1; x <= 5; x++) {
+            if ((knownSum + x) % 11 === gameScore) {
+                foundDigit = x;
+                break;
             }
         }
-    }
-    
-    // Second pass: fill empty slots with remaining deduced cards
-    for (let i = 0; i < reconciled.length; i++) {
-        if (reconciled[i] === null && remainingDeduced.length > 0) {
-            reconciled[i] = remainingDeduced.shift();
+        if (foundDigit !== null) {
+            log(`repairHandSlots: Dùng checksum gameScore (${gameScore}) khôi phục lá bài thiếu tại slot ${missingIdx+1} thành [${foundDigit}].`);
+            hand[missingIdx] = foundDigit;
         }
     }
     
-    return reconciled.filter(v => v !== null);
+    return hand.filter(v => v !== null);
 }
 
 function buildEffectiveDeck(remainingDeck, hand) {
@@ -1770,3 +1831,65 @@ function buildEffectiveDeck(remainingDeck, hand) {
     }
     return deck;
 }
+
+/**
+ * Hiển thị cảnh báo trực tiếp lên giao diện của Trợ Lý
+ */
+function showWarningsInUi(warnings) {
+    let warnEl = document.getElementById('warnings-banner');
+    if (!warnEl) {
+        warnEl = document.createElement('div');
+        warnEl.id = 'warnings-banner';
+        warnEl.style = 'background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 4px; padding: 0.5rem 0.75rem; margin-bottom: 0.75rem; font-size: 0.75rem; color: #f87171; line-height: 1.4; display: none;';
+        const mainPanel = document.querySelector('.main-assistant');
+        if (mainPanel) {
+            mainPanel.insertBefore(warnEl, mainPanel.firstChild);
+        }
+    }
+    
+    if (warnings && warnings.length > 0) {
+        warnEl.innerHTML = `<div style="display:flex; align-items:flex-start; gap:0.25rem;"><span style="font-size:0.85rem; line-height:1;">⚠️</span><div><strong style="color:#ef4444;">Lưu ý quét bài:</strong><ul style="margin: 0.25rem 0 0 1rem; padding: 0; list-style-type: disc;">` +
+            warnings.map(w => `<li style="margin-bottom:0.15rem;">${w}</li>`).join('') +
+            `</ul></div></div>`;
+        warnEl.style.display = 'block';
+    } else {
+        warnEl.style.display = 'none';
+    }
+}
+
+/**
+ * Hàm tự động sinh tên tệp ảnh test dựa theo trạng thái hiện tại
+ */
+function getAutoFilename(state, inTrial, hand) {
+    const today = new Date();
+    // Định dạng YYYY-MM-DD
+    const yyyy = today.getFullYear();
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    const dd = String(today.getDate()).padStart(2, '0');
+    const dateFolder = `test/${yyyy}-${mm}-${dd}`;
+    
+    if (!inTrial) {
+        return `${dateFolder}/outside_ui_main_map.jpg`;
+    }
+    
+    const handSize = hand.length;
+    const cardsSuffix = handSize > 0 ? `_hand_${hand.join('_')}` : '_hand_empty';
+    
+    if (state.isFreeTrial) {
+        if (handSize === 0) {
+            return `${dateFolder}/free_trial_0card.jpg`;
+        } else if (handSize === 5) {
+            return `${dateFolder}/free_trial_end.jpg`;
+        } else {
+            return `${dateFolder}/free_trial_mid.jpg`;
+        }
+    } else {
+        const att = state.attemptsLeft !== null ? state.attemptsLeft : 'null';
+        const aba = freeAbandonsLeft;
+        const dbl = state.doublesLeft !== null ? state.doublesLeft : 'null';
+        const x2Status = state.isDoubled ? 'on' : 'off';
+        
+        return `${dateFolder}/rewarded_${att}att_${aba}aba_${dbl}dbl_x2${x2Status}${cardsSuffix}.jpg`;
+    }
+}
+

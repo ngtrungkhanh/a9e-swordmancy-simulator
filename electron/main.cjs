@@ -10,7 +10,6 @@ app.commandLine.appendSwitch('enable-features', 'WebRTC-WgcWindowCapturer');
 app.commandLine.appendSwitch('disable-features', 'CalculateWindowOcclusion');
 
 const isDev = !app.isPackaged;
-let logFile = null;
 let win = null;
 let isExpanded = false;
 let currentMode = 'normal';
@@ -18,12 +17,54 @@ let uiScale = 1.0;
 
 function log(message) {
     try {
-        if (!logFile) {
-            logFile = path.join(app.getPath('userData'), 'main.log');
-        }
-        fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${message}\n`);
+        const d = new Date();
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        const today = `${year}-${month}-${day}`;
+        const logFile = path.join(app.getPath('userData'), `main-${today}.log`);
+        fs.appendFileSync(logFile, `[${d.toISOString()}] ${message}\n`);
     } catch (error) {
         console.error(error);
+    }
+}
+
+function cleanOldLogs(retentionDays = 7) {
+    try {
+        const logDir = app.getPath('userData');
+        
+        // Clean up legacy main.log if it exists
+        const legacyLog = path.join(logDir, 'main.log');
+        if (fs.existsSync(legacyLog)) {
+            try {
+                fs.unlinkSync(legacyLog);
+                log('Removed legacy main.log file');
+            } catch (e) {
+                log(`Failed to remove legacy main.log: ${e.message}`);
+            }
+        }
+
+        const files = fs.readdirSync(logDir);
+        const now = Date.now();
+        const maxAgeMs = retentionDays * 24 * 60 * 60 * 1000;
+
+        files.forEach(file => {
+            if (file.startsWith('main-') && file.endsWith('.log')) {
+                const filePath = path.join(logDir, file);
+                const stats = fs.statSync(filePath);
+                const ageMs = now - stats.mtime.getTime();
+                if (ageMs > maxAgeMs) {
+                    try {
+                        fs.unlinkSync(filePath);
+                        log(`Cleaned up old log file: ${file}`);
+                    } catch (e) {
+                        log(`Failed to delete old log file ${file}: ${e.message}`);
+                    }
+                }
+            }
+        });
+    } catch (error) {
+        log(`Failed to clean old logs: ${error.message}`);
     }
 }
 
@@ -338,6 +379,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+    cleanOldLogs(7);
     log('app ready');
     
     // Calculate UI scale based on primary display width (standard is 2560)
@@ -509,6 +551,86 @@ app.whenReady().then(() => {
         } catch (err) {
             log(`Error in select-file handler: ${err.stack || err.message}`);
             return null;
+        }
+    });
+
+    ipcMain.handle('save-bug-report', async (event, reportData) => {
+        const fs = require('fs');
+        const path = require('path');
+        try {
+            const reportDir = path.join(__dirname, '..', 'bug_reports');
+            if (!fs.existsSync(reportDir)) {
+                fs.mkdirSync(reportDir, { recursive: true });
+            }
+            
+            const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+            
+            // Save JSON log
+            const jsonPath = path.join(reportDir, `report_${timestamp}.json`);
+            fs.writeFileSync(jsonPath, JSON.stringify(reportData.log, null, 2));
+            
+            // Save PNG screenshot
+            let screenshotSaved = false;
+            let screenshotPath = '';
+            if (reportData.screenshot) {
+                const base64Data = reportData.screenshot.replace(/^data:image\/png;base64,/, "");
+                screenshotPath = path.join(reportDir, `screenshot_${timestamp}.png`);
+                fs.writeFileSync(screenshotPath, base64Data, 'base64');
+                screenshotSaved = true;
+            }
+            
+            log(`[Bug Report] Saved to ${reportDir}. JSON: ${path.basename(jsonPath)}, PNG: ${screenshotSaved ? path.basename(screenshotPath) : 'N/A'}`);
+            
+            // Also copy to Gemini artifacts dir if it exists
+            const geminiDir = 'C:\\Users\\Ngtrungkhanh\\.gemini\\antigravity\\brain\\c104b115-83a1-4a5f-a28e-ea380bebf03f';
+            if (fs.existsSync(geminiDir)) {
+                fs.copyFileSync(jsonPath, path.join(geminiDir, `report_${timestamp}.json`));
+                if (screenshotSaved) {
+                    fs.copyFileSync(screenshotPath, path.join(geminiDir, `screenshot_${timestamp}.png`));
+                }
+            }
+            
+            return {
+                success: true,
+                folder: reportDir,
+                jsonFile: path.basename(jsonPath),
+                pngFile: screenshotSaved ? path.basename(screenshotPath) : null
+            };
+        } catch (err) {
+            log(`Error in save-bug-report: ${err.stack || err.message}`);
+            return { success: false, error: err.message };
+        }
+    });
+
+    ipcMain.handle('save-test-screenshot', async (event, { filename, dataUrl }) => {
+        const fs = require('fs');
+        const path = require('path');
+        try {
+            const screenshootDir = path.join(__dirname, '..', 'Screenshoot');
+            if (!fs.existsSync(screenshootDir)) {
+                fs.mkdirSync(screenshootDir, { recursive: true });
+            }
+            
+            let name = filename.trim().replace(/\\/g, '/'); // Normalize paths to forward slashes
+            if (!name.toLowerCase().endsWith('.png') && !name.toLowerCase().endsWith('.jpg') && !name.toLowerCase().endsWith('.jpeg')) {
+                name += '.jpg';
+            }
+            
+            const base64Data = dataUrl.replace(/^data:image\/(png|jpeg);base64,/, "");
+            const savePath = path.join(screenshootDir, name);
+            
+            // Ensure the parent directory of savePath exists
+            const parentDir = path.dirname(savePath);
+            if (!fs.existsSync(parentDir)) {
+                fs.mkdirSync(parentDir, { recursive: true });
+            }
+            
+            await fs.promises.writeFile(savePath, base64Data, 'base64');
+            log(`[Test Screenshot] Saved to ${savePath}`);
+            return { success: true, path: savePath };
+        } catch (err) {
+            log(`Error in save-test-screenshot: ${err.stack || err.message}`);
+            return { success: false, error: err.message };
         }
     });
 
